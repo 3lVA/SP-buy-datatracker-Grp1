@@ -4,12 +4,6 @@
 }
 
 https://{$PREFECT_PUBLIC_HOST} {
-	tls {
-		issuer acme {
-			profile shortlived
-			disable_http_challenge
-		}
-	}
 	reverse_proxy prefect:4200
 }
 
