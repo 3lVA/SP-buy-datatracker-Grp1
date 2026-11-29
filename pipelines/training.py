@@ -30,7 +30,7 @@ def resolve_trainer():
     return trainer.resolve()
 
 
-def retrain_history(flow_run_id, logger):
+def retrain_history(flow_run_id, logger, selected_models):
     trainer = resolve_trainer()
     with connect_to_rds() as connection:
         features = build_order_features(read_labelled_history(connection))
@@ -62,9 +62,15 @@ def retrain_history(flow_run_id, logger):
             LOG_MODEL_ARTIFACTS="0",
             PYTHONIOENCODING="utf-8",
         )
-        logger.info("Training all six models on %s labelled orders. MLflow etl_run_id: %s", f"{len(features):,}", flow_run_id)
+        logger.info(
+            "Training %s on %s labelled orders. MLflow etl_run_id: %s",
+            ", ".join(selected_models), f"{len(features):,}", flow_run_id,
+        )
         with subprocess.Popen(
-            [sys.executable, "-u", "-m", "pipelines.run_team_training", str(trainer_copy)],
+            [
+                sys.executable, "-u", "-m", "pipelines.run_team_training",
+                str(trainer_copy), *selected_models,
+            ],
             cwd=PROJECT_ROOT,
             env=environment,
             stdout=subprocess.PIPE,

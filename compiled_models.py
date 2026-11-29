@@ -1638,10 +1638,17 @@ def train_jonathan_logistic_regression(context):
 
 
 def finalize_jonathan_experiments(context, xgb_result, lr_result):
-    """Tune each cutoff; select winner using validation only; log test once."""
+    """Tune selected cutoffs, compare both when available, and log test metrics."""
     parts = context["parts"]
     val = parts["validation"]
-    results = {"XGBoost": xgb_result, "Logistic Regression": lr_result}
+    results = {
+        name: result
+        for name, result in (
+            ("XGBoost", xgb_result),
+            ("Logistic Regression", lr_result),
+        )
+        if result is not None
+    }
     for candidate, _ in results.values():
         candidate["threshold"] = context["tune_threshold"](
             val[TARGET], candidate["scores"]
@@ -1649,13 +1656,15 @@ def finalize_jonathan_experiments(context, xgb_result, lr_result):
         candidate["metrics"] = context["evaluate"](
             val[TARGET], candidate["scores"], candidate["threshold"]
         )
-    winner = max(
-        results,
-        key=lambda name: (
-            results[name][0]["metrics"]["f1"],
-            results[name][0]["metrics"]["recall"],
-        ),
-    )
+    winner = None
+    if len(results) > 1:
+        winner = max(
+            results,
+            key=lambda name: (
+                results[name][0]["metrics"]["f1"],
+                results[name][0]["metrics"]["recall"],
+            ),
+        )
     comparison_id = uuid4().hex
     rows = []
     for name, (candidate, trials) in results.items():
@@ -1670,9 +1679,10 @@ def finalize_jonathan_experiments(context, xgb_result, lr_result):
             "test_f1": test_metrics["f1"],
             "test_recall": test_metrics["recall"],
         })
-    print("\nJonathan's final model comparison")
+    print("\nJonathan's final model results")
     print(pd.DataFrame(rows).round(4).to_string(index=False))
-    print(f"Jonathan's selected model: {winner}")
+    if winner is not None:
+        print(f"Jonathan's selected model: {winner}")
     return rows
 
 # ============================================================
@@ -1741,7 +1751,7 @@ def compare_original_experiments():
 # ============================================================
 # SINGLE ENTRY POINT: ALL THREE TEAM MEMBERS
 # ============================================================
-def main():
+def main(selected_models=None):
     validate_configuration()
     if not DATA_PATH.is_file():
         raise FileNotFoundError(
@@ -1761,25 +1771,45 @@ def main():
     print("Dataset shape:", df.shape)
     print("Fraud distribution:\n", df[TARGET].value_counts(normalize=True))
 
-    # Elva — Logistic Regression and Random Forest, original splits
-    elva_data = prepare_elva_data(df)
-    train_elva_logistic_regression(elva_data)
-    train_elva_random_forest(elva_data)
+    elva_trainers = {
+        "elva_logistic_regression": train_elva_logistic_regression,
+        "elva_random_forest": train_elva_random_forest,
+    }
+    micole_trainers = {
+        "micole_xgboost": train_micole_xgboost,
+        "micole_random_forest": train_micole_random_forest,
+    }
+    jonathan_models = {"jonathan_xgboost", "jonathan_logistic_regression"}
+    supported = elva_trainers.keys() | micole_trainers.keys() | jonathan_models
+    selected = supported if selected_models is None else set(selected_models)
+    unknown = selected - supported
+    if unknown:
+        raise ValueError(f"Unknown training models: {', '.join(sorted(unknown))}")
 
-    # Micole — XGBoost and Random Forest, original shared splits
-    micole_data = prepare_micole_data(df)
-    train_micole_xgboost(micole_data)
-    train_micole_random_forest(micole_data)
+    if selected.intersection(elva_trainers):
+        elva_data = prepare_elva_data(df)
+        for name, trainer in elva_trainers.items():
+            if name in selected:
+                trainer(elva_data)
 
-    # Jonathan — shared chronological partition, full tuning preserved
-    jonathan_context = prepare_jonathan_context()
-    jonathan_xgb = train_jonathan_xgboost(jonathan_context)
-    jonathan_lr = train_jonathan_logistic_regression(jonathan_context)
-    finalize_jonathan_experiments(jonathan_context, jonathan_xgb, jonathan_lr)
+    if selected.intersection(micole_trainers):
+        micole_data = prepare_micole_data(df)
+        for name, trainer in micole_trainers.items():
+            if name in selected:
+                trainer(micole_data)
+
+    if selected.intersection(jonathan_models):
+        context = prepare_jonathan_context()
+        xgb_result = train_jonathan_xgboost(context) if "jonathan_xgboost" in selected else None
+        lr_result = (
+            train_jonathan_logistic_regression(context)
+            if "jonathan_logistic_regression" in selected else None
+        )
+        finalize_jonathan_experiments(context, xgb_result, lr_result)
 
     # MLflow already supports cross-run metric charts; save comparison CSV.
     compare_original_experiments()
-    print(f"\nAll experiments completed. Open {EXPERIMENT_NAME} in MLflow.")
+    print(f"\nTraining completed. Open {EXPERIMENT_NAME} in MLflow.")
 
 
 if __name__ == "__main__":

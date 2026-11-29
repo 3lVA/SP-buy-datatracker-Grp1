@@ -90,16 +90,37 @@ def log_ingestion(flow_run_id, batch):
 
 
 @task(cache_policy=NO_CACHE)
-def train(flow_run_id):
-    return retrain_history(flow_run_id, get_run_logger())
+def train(flow_run_id, selected_models):
+    return retrain_history(flow_run_id, get_run_logger(), selected_models)
 
 
 @flow(name="automated-data-ingestion")
-def etl_pipeline(customers_url: str, orders_url: str, labels_url: str, retrain: bool = True):
+def etl_pipeline(
+    customers_url: str,
+    orders_url: str,
+    labels_url: str,
+    retrain_elva_logistic_regression: bool = False,
+    retrain_elva_random_forest: bool = False,
+    retrain_micole_xgboost: bool = False,
+    retrain_micole_random_forest: bool = False,
+    retrain_jonathan_xgboost: bool = False,
+    retrain_jonathan_logistic_regression: bool = False,
+):
     if not os.getenv("MLFLOW_TRACKING_URI", "").strip():
         raise ValueError("Set MLFLOW_TRACKING_URI in the project .env or process environment")
-    if retrain:
+
+    choices = {
+        "elva_logistic_regression": retrain_elva_logistic_regression,
+        "elva_random_forest": retrain_elva_random_forest,
+        "micole_xgboost": retrain_micole_xgboost,
+        "micole_random_forest": retrain_micole_random_forest,
+        "jonathan_xgboost": retrain_jonathan_xgboost,
+        "jonathan_logistic_regression": retrain_jonathan_logistic_regression,
+    }
+    selected_models = [name for name, enabled in choices.items() if enabled]
+    if selected_models:
         resolve_trainer()
+
     datasets = extract(customers_url, orders_url, labels_url)
     cleaned = transform(validate(datasets))
     batch = load(cleaned)
@@ -107,10 +128,9 @@ def etl_pipeline(customers_url: str, orders_url: str, labels_url: str, retrain: 
         **batch["writes"],
         "ingestion_mlflow_run_id": log_ingestion(flow_run.id, batch),
     }
-    if retrain:
-        report["training"] = train(flow_run.id)
+    if selected_models:
+        report["training"] = train(flow_run.id, selected_models)
     return report
-
 
 if __name__ == "__main__":
     etl_pipeline.serve(name="data-ingestion", global_limit=1)
