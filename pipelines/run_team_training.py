@@ -17,7 +17,10 @@ def main():
     print(f"MLflow comparison_batch: {trainer.COMPARISON_BATCH}")
 
     try:
-        trainer.main()
+        if len(sys.argv) > 2:
+            trainer.main(selected_models=sys.argv[2:])
+        else:
+            trainer.main()
     finally:
         client = MlflowClient(tracking_uri=os.environ["MLFLOW_TRACKING_URI"])
         experiment = client.get_experiment_by_name(os.environ["MLFLOW_EXPERIMENT_NAME"])
